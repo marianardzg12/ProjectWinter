@@ -39,6 +39,7 @@ st.markdown("""
 header[data-testid="stHeader"]{background:#0f172a;}
 header[data-testid="stHeader"] *{color:#e2e8f0;}
 [data-testid="stAppDeployButton"], [data-testid="stToolbarActions"]{display:none;}
+[data-testid="stForm"]{border:none;padding:0;}
 .block-container{padding-top:5rem;padding-bottom:3rem;max-width:1250px;}
 [data-testid="stSidebar"]{background:#fff;border-right:1px solid #e2e8f0;}
 div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"] .ptitle),
@@ -262,34 +263,41 @@ Educational use only, not investment advice.
 # PAGE: Option screener
 # =====================================================================
 def page_screener():
-    with st.sidebar:
+    h1, h2 = st.columns([5, 1])
+    with h1:
+        page_header("Option screener", "Market price vs. model value for listed options.")
+    with h2:
         demo = demo_toggle()
-        st.markdown("#### Screener settings")
+
+    with panel("Screener settings"):
         with st.form("screen_form"):
-            picked = st.multiselect("Stocks", POPULAR, default=["AAPL", "MSFT", "LNG"])
-            extra = st.text_input("Other tickers (comma-separated)", "")
-            kinds = st.multiselect("Option type", ["call", "put"], default=["call", "put"],
+            c1, c2, c3 = st.columns([2.2, 1.4, 1.4])
+            picked = c1.multiselect("Stocks", POPULAR, default=["AAPL", "MSFT", "LNG"])
+            extra = c2.text_input("Other tickers (comma-separated)", "")
+            kinds = c3.multiselect("Option type", ["call", "put"], default=["call", "put"],
                                    help="Call: gains if the stock rises. Put: gains if it falls.")
-            days = st.slider("Days until expiry", 5, 365, (20, 90))
+            d1, d2, d3 = st.columns([2.2, 1.4, 1.4])
+            days = d1.slider("Days until expiry", 5, 365, (20, 90))
+            d3.markdown("<div style='height:1.7rem'></div>", unsafe_allow_html=True)
+            submitted = d3.form_submit_button("Run screen", type="primary", width="stretch")
             with st.expander("Advanced settings"):
-                max_exp = st.slider("Expiration dates per stock", 1, 4, 2)
-                money = st.slider("Strike / stock price", 0.7, 1.3, (0.9, 1.1), 0.01,
+                a1, a2, a3 = st.columns(3)
+                max_exp = a1.slider("Expiration dates per stock", 1, 4, 2)
+                money = a2.slider("Strike / stock price", 0.7, 1.3, (0.9, 1.1), 0.01,
                                   help="1.00 = strike equals today's stock price.")
-                min_oi = st.number_input("Minimum open interest", 0, 100000, 50, 10,
+                min_oi = a3.number_input("Minimum open interest", 0, 100000, 50, 10,
                                          help="Skips thinly traded options.")
-                max_spread = st.slider("Maximum bid-ask spread (% of price)", 1, 50, 15)
-                vol_window = st.select_slider("Volatility look-back (trading days)", [20, 30, 60, 90, 180], 30)
-                r = st.number_input("Risk-free rate (%)", 0.0, 15.0, 4.0, 0.1) / 100
-                q = st.number_input("Dividend yield (%)", 0.0, 15.0, 0.0, 0.1) / 100
-                thr = st.slider("Flag gaps larger than (%)", 1, 30, 5)
-            submitted = st.form_submit_button("Run screen", type="primary", width="stretch")
+                b1, b2, b3 = st.columns(3)
+                max_spread = b1.slider("Maximum bid-ask spread (% of price)", 1, 50, 15)
+                vol_window = b2.select_slider("Volatility look-back (trading days)", [20, 30, 60, 90, 180], 30)
+                thr = b3.slider("Flag gaps larger than (%)", 1, 30, 5)
+                e1, e2, _ = st.columns(3)
+                r = e1.number_input("Risk-free rate (%)", 0.0, 15.0, 4.0, 0.1) / 100
+                q = e2.number_input("Dividend yield (%)", 0.0, 15.0, 0.0, 0.1) / 100
 
     tickers = list(dict.fromkeys(picked + [t.strip().upper() for t in extra.split(",") if t.strip()]))
     params = dict(tickers=tickers, demo=demo, kinds=kinds, days=days, max_exp=max_exp, money=money,
                   min_oi=min_oi, max_spread=max_spread, vol_window=vol_window, r=r, q=q, thr=thr)
-
-    page_header("Option screener", "Market price vs. model value for listed options. "
-                                   "Settings are in the left panel.")
 
     res, _ = current_results()
     stale = res is None or st.session_state["params"]["demo"] != demo
