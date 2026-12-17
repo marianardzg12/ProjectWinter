@@ -112,6 +112,7 @@ def run_screen(p):
                             "Strike": float(o.strike), "Spot": spot, "Moneyness": moneyness,
                             "Bid": bid, "Ask": ask, "Mid": mid, "Spread %": spread,
                             "Model": model, "Gap $": gap, "Gap %": gap_pct,
+                            "Gap/Delta": gap / rep["shares"] if abs(rep["shares"]) >= 0.05 else np.nan,
                             "IV": iv * 100, "HV": hv * 100, "IV-HV": (iv - hv) * 100,
                             "Delta": rep["shares"],
                             "Volume": int(o.volume) if pd.notna(o.volume) else 0,
@@ -234,7 +235,8 @@ with tab1:
         show = df if view == "All" else df[df["Signal"] == view]
         show = show.reindex(show["Gap %"].abs().sort_values(ascending=False).index)
         simple = {"Ticker": "Stock", "Type": "Type", "Expiry": "Expires", "Strike": "Strike", "Mid": "Market price",
-                  "Model": "Model value", "Gap %": "Cheap (+) / Expensive (-) %", "Signal": "Verdict"}
+                  "Model": "Model value", "Gap %": "Cheap (+) / Expensive (-) %",
+                  "Gap/Delta": "(Model - market) / delta", "Signal": "Verdict"}
         full = dict(simple, **{c: c for c in ["Days", "Spot", "Moneyness", "Bid", "Ask", "Spread %", "Gap $", "IV",
                                               "HV", "IV-HV", "Delta", "Volume", "OI", "Earnings before expiry"]})
         out = show[list(full if detail else simple)].rename(columns=full if detail else simple)
@@ -249,7 +251,7 @@ with tab1:
             return {"Cheap": "background-color:#86efac;color:#14532d;font-weight:700",
                     "Expensive": "background-color:#fca5a5;color:#7f1d1d;font-weight:700"}.get(v, "")
 
-        fmt = {"Strike": "{:.2f}", "Market price": "{:.2f}", "Model value": "{:.2f}", gcol: "{:+.1f}", "Spot": "{:.2f}",
+        fmt = {"Strike": "{:.2f}", "Market price": "{:.2f}", "Model value": "{:.2f}", gcol: "{:+.1f}", "(Model - market) / delta": "{:+.2f}", "Spot": "{:.2f}",
                "Moneyness": "{:.3f}", "Bid": "{:.2f}", "Ask": "{:.2f}", "Spread %": "{:.1f}", "Gap $": "{:+.2f}",
                "IV": "{:.1f}", "HV": "{:.1f}", "IV-HV": "{:+.1f}", "Delta": "{:.3f}"}
         sty = out.style.format({k: v for k, v in fmt.items() if k in out.columns})
@@ -266,6 +268,9 @@ with tab1:
                 "- **Volatility**: how much the stock swings per year. Higher volatility makes options pricier.\n"
                 "- **IV (implied volatility)**: the volatility the market is pricing in. **HV**: what the stock actually did.\n"
                 "- **Delta**: how many shares the option behaves like. Delta 0.5 means it moves like 0.5 shares.\n"
+                "- **(Model - market) / delta**: the pricing gap in dollars divided by delta. It says how many dollars the "
+                "stock would have to move for the market price to match the model. Positive on a call = the market "
+                "prices it as if the stock were that much lower.\n"
                 "- **Open interest**: how many contracts exist. Low numbers mean thin trading and unreliable prices.")
 
         with st.expander("📉 Advanced: volatility smile"):
@@ -336,6 +341,12 @@ with tab2:
         else:
             card("gray", "Market check", f"Market charges {usd(market)}: FAIR",
                  f"Within {P['thr']}% of the model value of {usd(rep['price'])}.")
+
+    if market and abs(sh) >= 0.05:
+        eq = (rep["price"] - market) / sh
+        card("gray", "Gap ÷ delta: what the gap means in stock terms",
+             f"{usd(abs(eq))} {'lower' if eq > 0 else 'higher'}",
+             f"The market prices this option as if {tkr_name} were {usd(S0 - eq)} instead of {usd(S0)}.")
 
     xs = np.linspace(0.6 * S0, 1.4 * S0, 120)
     now = [pricing.bs_price(x, K, T, P["r"], P["q"], sigma, kind) for x in xs]
