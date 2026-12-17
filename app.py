@@ -1,5 +1,6 @@
 """Option Lab: option pricing, replication, and futures hedging of a stock portfolio."""
 import os
+from contextlib import contextmanager
 from datetime import date
 
 import numpy as np
@@ -13,28 +14,54 @@ import pricing
 
 st.set_page_config(page_title="Option Lab", page_icon="📈", layout="wide")
 
-NAVY, TEAL, SLATE, GREEN, RED, AMBER = "#1e3a8a", "#0f766e", "#94a3b8", "#15803d", "#b91c1c", "#b45309"
+NAVY, TEAL, SLATE = "#1e3a8a", "#0f766e", "#94a3b8"
 POPULAR = ["AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "JPM", "XOM", "LNG", "DELL", "SPY"]
 DEMO_DEFAULT = os.environ.get("OPTIONLAB_DEMO") == "1"
-CHART = dict(margin=dict(l=10, r=10, t=30, b=10), plot_bgcolor="white", font=dict(color="#0f172a"))
+APP_VERSION = "5"  # bump when result columns change, so open sessions re-run instead of using stale results
+CHART = dict(margin=dict(l=10, r=10, t=30, b=10), plot_bgcolor="white", paper_bgcolor="white",
+             font=dict(color="#0f172a"))
+DEFAULT_PARAMS = dict(r=0.04, q=0.0, thr=5)
+
+LOGO = ('<svg xmlns="http://www.w3.org/2000/svg" width="190" height="36" viewBox="0 0 190 36">'
+        '<rect x="0" y="6" width="24" height="24" rx="5" fill="#14b8a6"/>'
+        '<path d="M5 24 L10 17 L14 21 L20 11" stroke="#0f172a" stroke-width="2.6" fill="none" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+        '<text x="34" y="25" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" '
+        'letter-spacing="1.5" fill="#ffffff">OPTION LAB</text></svg>')
+try:
+    st.logo(LOGO, size="large")
+except Exception:
+    pass
 
 st.markdown("""
 <style>
-.block-container{padding-top:4rem;max-width:1250px;}
-.hero{background:#0f172a;border-radius:10px;padding:18px 24px;margin-bottom:14px;}
-.hero h1{color:#f8fafc;font-size:1.6rem;font-weight:700;margin:0;padding:0;letter-spacing:-.01em;}
-.hero p{color:#94a3b8;margin:4px 0 0 0;font-size:.95rem;}
-.card{background:#fff;border:1px solid #e2e8f0;border-left:4px solid var(--c);border-radius:8px;
-      padding:11px 14px;margin-bottom:10px;color:#0f172a;line-height:1.35;}
-.card .t{font-size:.72rem;text-transform:uppercase;letter-spacing:.05em;color:#64748b;font-weight:600;}
-.card .b{font-size:1.25rem;font-weight:700;margin:2px 0;}
-.card .s{font-size:.85rem;color:#475569;}
+.stApp, [data-testid="stAppViewContainer"]{background:#eef2f7;}
+header[data-testid="stHeader"]{background:#0f172a;}
+header[data-testid="stHeader"] *{color:#e2e8f0;}
+[data-testid="stAppDeployButton"], [data-testid="stToolbarActions"]{display:none;}
+.block-container{padding-top:5rem;padding-bottom:3rem;max-width:1250px;}
+[data-testid="stSidebar"]{background:#fff;border-right:1px solid #e2e8f0;}
+div[data-testid="stVerticalBlock"]:has(> div[data-testid="stElementContainer"] .ptitle),
+div[data-testid="stVerticalBlockBorderWrapper"]:has(.ptitle){background:#fff;border-color:#dbe3ee;border-radius:10px;
+    box-shadow:0 1px 3px rgba(15,23,42,.06);padding:14px 18px 10px 18px;}
+.ptitle{font-size:.78rem;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:#334155;
+    border-bottom:2px solid #0f766e;display:inline-block;padding-bottom:3px;margin-bottom:10px;}
+.pagehead h1{font-size:1.65rem;font-weight:700;margin:0;padding:0;color:#0f172a;letter-spacing:-.01em;}
+.pagehead p{color:#64748b;margin:2px 0 14px 0;font-size:.95rem;}
+.hero{background:linear-gradient(120deg,#0f172a 0%,#1e3a8a 100%);border-radius:12px;padding:34px 36px;margin-bottom:14px;}
+.hero h1{color:#f8fafc;font-size:2.2rem;font-weight:800;margin:0;padding:0;letter-spacing:-.02em;}
+.hero p{color:#cbd5e1;margin:8px 0 0 0;font-size:1.05rem;max-width:720px;}
+.card{background:#f8fafc;border:none;border-left:4px solid var(--c);border-radius:6px;
+      padding:10px 14px;margin-bottom:10px;color:#0f172a;line-height:1.35;}
+.card .t{font-size:.7rem;text-transform:uppercase;letter-spacing:.05em;color:#64748b;font-weight:600;}
+.card .b{font-size:1.2rem;font-weight:700;margin:2px 0;}
+.card .s{font-size:.84rem;color:#475569;}
 .green{--c:#15803d}.red{--c:#b91c1c}.blue{--c:#1e3a8a}.gray{--c:#94a3b8}.amber{--c:#b45309}.teal{--c:#0f766e}
-h3, h5{letter-spacing:-.01em;}
 </style>
 """, unsafe_allow_html=True)
 
 
+# ---------- small helpers ----------
 def usd(x):
     return f"&#36;{x:,.2f}"  # HTML entity so Streamlit doesn't read $...$ as math
 
@@ -46,6 +73,35 @@ def usd0(x):
 def card(color, title, big, sub=""):
     st.markdown(f'<div class="card {color}"><div class="t">{title}</div><div class="b">{big}</div>'
                 f'<div class="s">{sub}</div></div>', unsafe_allow_html=True)
+
+
+@contextmanager
+def panel(title):
+    with st.container(border=True):
+        st.markdown(f'<div class="ptitle">{title}</div>', unsafe_allow_html=True)
+        yield
+
+
+def page_header(title, sub):
+    st.markdown(f'<div class="pagehead"><h1>{title}</h1><p>{sub}</p></div>', unsafe_allow_html=True)
+
+
+def _save_demo():
+    st.session_state["demo_saved"] = st.session_state["demo_w"]
+
+
+def demo_toggle():
+    """Demo-data switch that keeps its value when moving between pages."""
+    return st.toggle("Demo data", value=st.session_state.get("demo_saved", DEMO_DEFAULT), key="demo_w",
+                     on_change=_save_demo, help="Synthetic data that works offline. Use it if Yahoo Finance is "
+                                                "slow or rate-limited.")
+
+
+def current_results():
+    """Screener results from this session, or None."""
+    if st.session_state.get("version") == APP_VERSION and "results" in st.session_state:
+        return st.session_state["results"], st.session_state["params"]
+    return None, DEFAULT_PARAMS
 
 
 # ---------- cached data layer ----------
@@ -72,8 +128,7 @@ def get_earnings(tkr, demo):
 @st.cache_data(ttl=900, show_spinner=False)
 def get_prices(tickers, period, demo):
     if demo:
-        n = {"1y": 252, "2y": 504, "5y": 1260}[period]
-        return data.demo_prices(list(tickers), n)
+        return data.demo_prices(list(tickers), {"1y": 252, "2y": 504, "5y": 1260}[period])
     return data.live_prices(tickers, period)
 
 
@@ -84,7 +139,7 @@ def get_series(sym, period, demo):
     return data.live_series(sym, period)
 
 
-# ---------- screener ----------
+# ---------- screener engine ----------
 def run_screen(p):
     rows, hvs, spots, errors = [], {}, {}, []
     today = date.today()
@@ -153,67 +208,117 @@ def opt_card(color, r):
          f"Model value {usd(r['Model'])} ({r['Gap %']:+.0f}% vs market)")
 
 
-# ---------- header + sidebar ----------
-st.markdown('<div class="hero"><h1>Option Lab</h1>'
-            '<p>Option pricing, replication, and futures hedging, explained in plain terms.</p></div>',
-            unsafe_allow_html=True)
+# =====================================================================
+# PAGE: Home
+# =====================================================================
+def page_home():
+    st.markdown('<div class="hero"><h1>Understand option prices. Hedge portfolio risk.</h1>'
+                '<p>Option Lab values listed options, shows what each one is made of, and sizes index-futures '
+                'hedges for a stock portfolio, in plain terms.</p></div>', unsafe_allow_html=True)
+    c1, c2, c3 = st.columns(3)
+    for col, pg, title, text in (
+        (c1, PAGES["screener"], "Option screener",
+         "Compare market prices with model values across several stocks. Get a plain-language verdict on each option."),
+        (c2, PAGES["replication"], "Replication",
+         "See any option as shares plus cash, and simulate how well that copy tracks as the stock moves."),
+        (c3, PAGES["portfolio"], "Portfolio hedge",
+         "Enter your holdings, see how many futures contracts remove the market risk, and what risk remains."),
+    ):
+        with col:
+            with panel(title):
+                st.write(text)
+                st.page_link(pg, label="Open", icon=":material/arrow_forward:")
 
-with st.sidebar:
-    st.markdown("#### Option screener settings")
-    with st.form("screen_form"):
-        picked = st.multiselect("Stocks", POPULAR, default=["AAPL", "MSFT", "LNG"])
-        extra = st.text_input("Other tickers (comma-separated)", "")
-        kinds = st.multiselect("Option type", ["call", "put"], default=["call", "put"],
-                               help="Call: gains if the stock rises. Put: gains if it falls.")
-        days = st.slider("Days until expiry", 5, 365, (20, 90))
-        with st.expander("Advanced settings"):
-            max_exp = st.slider("Expiration dates per stock", 1, 4, 2)
-            money = st.slider("Strike / stock price", 0.7, 1.3, (0.9, 1.1), 0.01,
-                              help="1.00 = strike equals today's stock price.")
-            min_oi = st.number_input("Minimum open interest", 0, 100000, 50, 10,
-                                     help="Skips thinly traded options.")
-            max_spread = st.slider("Maximum bid-ask spread (% of price)", 1, 50, 15)
-            vol_window = st.select_slider("Volatility look-back (trading days)", [20, 30, 60, 90, 180], 30)
-            r = st.number_input("Risk-free rate (%)", 0.0, 15.0, 4.0, 0.1) / 100
-            q = st.number_input("Dividend yield (%)", 0.0, 15.0, 0.0, 0.1) / 100
-            thr = st.slider("Flag gaps larger than (%)", 1, 30, 5)
-            demo = st.checkbox("Use demo data (synthetic, works offline)", value=DEMO_DEFAULT,
-                               help="Use this if Yahoo Finance is slow or rate-limited. Also applies to the Portfolio hedge tab.")
-        submitted = st.form_submit_button("Run", type="primary", width="stretch")
+    a, b = st.columns([1.2, 1])
+    with a:
+        with panel("What makes it different"):
+            st.markdown("""
+Most option screeners rank contracts by implied vs. historical volatility, and data terminals such as
+FactSet supply prices and Greeks. Option Lab sits on top of that kind of data and explains it.
 
-tickers = list(dict.fromkeys(picked + [t.strip().upper() for t in extra.split(",") if t.strip()]))
-params = dict(tickers=tickers, demo=demo, kinds=kinds, days=days, max_exp=max_exp, money=money,
-              min_oi=min_oi, max_spread=max_spread, vol_window=vol_window, r=r, q=q, thr=thr)
+| | Typical screener or terminal | Option Lab |
+|---|---|---|
+| Cheap or expensive? | Numbers and ranks to interpret | Plain-language verdict |
+| What is the option made of? | Usually not shown | Stock + cash recipe |
+| Does the copy work? | Not shown | Rebalancing simulation |
+| Cutting market risk | Separate tools | Beta, contracts and stress test in one view |
+""")
+    with b:
+        with panel("Method and limits"):
+            st.markdown("""
+1. Measure each stock's realized volatility.
+2. Pull option chains and drop thinly traded contracts.
+3. Value options with Black-Scholes-Merton and compare with market prices.
+4. Replicate each option with shares and cash.
+5. For portfolios, estimate beta and size the futures hedge.
 
-APP_VERSION = "4"  # bump when result columns change, so open sessions re-run instead of using stale results
-if submitted or "results" not in st.session_state or st.session_state.get("version") != APP_VERSION:
-    if not tickers or not kinds:
-        st.warning("Pick at least one stock and one option type.")
-        st.stop()
-    with st.spinner("Pricing options..."):
-        st.session_state["results"] = run_screen(params)
-        st.session_state["params"] = params
-        st.session_state["version"] = APP_VERSION
+**Limits:** constant volatility, no trading costs, European exercise assumed. A pricing gap often reflects
+expected news, not free money. Betas come from history. Free Yahoo data is delayed.
+Educational use only, not investment advice.
+""")
 
-df, hvs, spots, errors = st.session_state["results"]
-P = st.session_state["params"]
-for e in errors:
-    st.warning(e)
 
-tab1, tab2, tab3, tab4 = st.tabs(["Option screener", "Replication", "Portfolio hedge", "About"])
+# =====================================================================
+# PAGE: Option screener
+# =====================================================================
+def page_screener():
+    with st.sidebar:
+        demo = demo_toggle()
+        st.markdown("#### Screener settings")
+        with st.form("screen_form"):
+            picked = st.multiselect("Stocks", POPULAR, default=["AAPL", "MSFT", "LNG"])
+            extra = st.text_input("Other tickers (comma-separated)", "")
+            kinds = st.multiselect("Option type", ["call", "put"], default=["call", "put"],
+                                   help="Call: gains if the stock rises. Put: gains if it falls.")
+            days = st.slider("Days until expiry", 5, 365, (20, 90))
+            with st.expander("Advanced settings"):
+                max_exp = st.slider("Expiration dates per stock", 1, 4, 2)
+                money = st.slider("Strike / stock price", 0.7, 1.3, (0.9, 1.1), 0.01,
+                                  help="1.00 = strike equals today's stock price.")
+                min_oi = st.number_input("Minimum open interest", 0, 100000, 50, 10,
+                                         help="Skips thinly traded options.")
+                max_spread = st.slider("Maximum bid-ask spread (% of price)", 1, 50, 15)
+                vol_window = st.select_slider("Volatility look-back (trading days)", [20, 30, 60, 90, 180], 30)
+                r = st.number_input("Risk-free rate (%)", 0.0, 15.0, 4.0, 0.1) / 100
+                q = st.number_input("Dividend yield (%)", 0.0, 15.0, 0.0, 0.1) / 100
+                thr = st.slider("Flag gaps larger than (%)", 1, 30, 5)
+            submitted = st.form_submit_button("Run screen", type="primary", width="stretch")
 
-# ---------- tab 1: screener ----------
-with tab1:
+    tickers = list(dict.fromkeys(picked + [t.strip().upper() for t in extra.split(",") if t.strip()]))
+    params = dict(tickers=tickers, demo=demo, kinds=kinds, days=days, max_exp=max_exp, money=money,
+                  min_oi=min_oi, max_spread=max_spread, vol_window=vol_window, r=r, q=q, thr=thr)
+
+    page_header("Option screener", "Market price vs. model value for listed options. "
+                                   "Settings are in the left panel.")
+
+    res, _ = current_results()
+    stale = res is None or st.session_state["params"]["demo"] != demo
+    if submitted or stale:
+        if not tickers or not kinds:
+            st.warning("Pick at least one stock and one option type.")
+            st.stop()
+        with st.spinner("Pricing options..."):
+            st.session_state["results"] = run_screen(params)
+            st.session_state["params"] = params
+            st.session_state["version"] = APP_VERSION
+
+    df, hvs, spots, errors = st.session_state["results"]
+    P = st.session_state["params"]
+    for e in errors:
+        st.warning(e)
+
     if df.empty:
         st.info("No options passed the filters. Open Advanced settings and loosen the filters, or widen the dates.")
-    else:
-        n_c, n_e, n_f = (int((df["Signal"] == s).sum()) for s in ("Cheap", "Expensive", "Fair"))
-        st.markdown(f"**{len(df)}** options on **{df['Ticker'].nunique()}** stock(s): "
+        return
+
+    n_c, n_e, n_f = (int((df["Signal"] == s).sum()) for s in ("Cheap", "Expensive", "Fair"))
+    names = sorted(df["Ticker"].unique())
+
+    with panel("Overview"):
+        st.markdown(f"**{len(df)}** options on **{len(names)}** stock(s): "
                     f":green[**{n_c}** cheap], :red[**{n_e}** expensive], **{n_f}** fair.")
         st.caption("Cheap: the market charges less than the model value. Expensive: it charges more. "
                    "A gap is a question to investigate, not a trade signal.")
-
-        names = sorted(df["Ticker"].unique())
         cols = st.columns(min(len(names), 4))
         for i, tkr in enumerate(names):
             iv = df.loc[df["Ticker"] == tkr, "IV"].median()
@@ -223,28 +328,29 @@ with tab1:
             else:
                 diff = hv - iv
                 color = "green" if diff > 1 else "red" if diff < -1 else "gray"
-                verdict = "Options look cheap" if diff > 1 else "Options look expensive" if diff < -1 else "Options look fair"
+                verdict = ("Options look cheap" if diff > 1 else
+                           "Options look expensive" if diff < -1 else "Options look fair")
                 sub = f"Market implies {iv:.0f}% volatility; the stock realized {hv:.0f}%."
             with cols[i % len(cols)]:
                 card(color, f"{tkr} · {usd(spots[tkr])}", verdict, sub)
 
-        left, right = st.columns(2)
-        with left:
-            st.markdown("##### Cheapest vs model")
+    left, right = st.columns(2)
+    with left:
+        with panel("Cheapest vs model"):
             top = df[df["Signal"] == "Cheap"].nlargest(3, "Gap %")
             if top.empty:
                 card("gray", "None", "-", "")
             for _, row in top.iterrows():
                 opt_card("green", row)
-        with right:
-            st.markdown("##### Most expensive vs model")
+    with right:
+        with panel("Most expensive vs model"):
             top = df[df["Signal"] == "Expensive"].nsmallest(3, "Gap %")
             if top.empty:
                 card("gray", "None", "-", "")
             for _, row in top.iterrows():
                 opt_card("red", row)
 
-        st.markdown("##### All options")
+    with panel("All options"):
         c1, c2 = st.columns([3, 1])
         view = c1.radio("Show", ["All", "Cheap", "Expensive", "Fair"], horizontal=True, label_visibility="collapsed")
         detail = c2.toggle("Show all columns", value=False)
@@ -275,7 +381,6 @@ with tab1:
         sty = (sty.map if hasattr(sty, "map") else sty.applymap)(verdict_color, subset=["Verdict"])
         st.dataframe(sty, width="stretch", hide_index=True, height=380)
         st.download_button("Download results (CSV)", show.to_csv(index=False), "option_screen.csv", "text/csv")
-
         with st.expander("Glossary"):
             st.markdown(
                 "- **Market price**: midpoint of the bid and ask quotes.\n"
@@ -287,124 +392,145 @@ with tab1:
                 "close the gap. Positive on a call means the market prices it as if the stock were that much lower.\n"
                 "- **Open interest**: number of outstanding contracts. Low numbers mean unreliable prices.")
 
-        with st.expander("Volatility smile"):
-            s1, s2 = st.columns(2)
-            tk = s1.selectbox("Stock", names)
-            sub = df[df["Ticker"] == tk]
-            ex = s2.selectbox("Expiry", sorted(sub["Expiry"].unique()))
-            sub = sub[sub["Expiry"] == ex].sort_values("Strike")
-            fig = go.Figure()
-            for kind, color in (("call", NAVY), ("put", TEAL)):
-                s = sub[sub["Type"] == kind]
-                if len(s):
-                    fig.add_trace(go.Scatter(x=s["Strike"], y=s["IV"], mode="lines+markers", name=f"{kind}s",
-                                             line=dict(color=color, width=2.5)))
-            fig.add_hline(y=hvs[tk] * 100, line_dash="dash", line_color=SLATE, annotation_text="realized volatility")
-            fig.add_vline(x=spots[tk], line_dash="dot", line_color=SLATE, annotation_text="stock price")
-            fig.update_layout(height=320, xaxis_title="Strike", yaxis_title="Implied volatility (%)", **CHART)
-            st.plotly_chart(fig, width="stretch")
+    with panel("Volatility smile"):
+        s1, s2 = st.columns(2)
+        tk = s1.selectbox("Stock", names)
+        sub = df[df["Ticker"] == tk]
+        ex = s2.selectbox("Expiry", sorted(sub["Expiry"].unique()))
+        sub = sub[sub["Expiry"] == ex].sort_values("Strike")
+        fig = go.Figure()
+        for kind, color in (("call", NAVY), ("put", TEAL)):
+            s = sub[sub["Type"] == kind]
+            if len(s):
+                fig.add_trace(go.Scatter(x=s["Strike"], y=s["IV"], mode="lines+markers", name=f"{kind}s",
+                                         line=dict(color=color, width=2.5)))
+        fig.add_hline(y=hvs[tk] * 100, line_dash="dash", line_color=SLATE, annotation_text="realized volatility")
+        fig.add_vline(x=spots[tk], line_dash="dot", line_color=SLATE, annotation_text="stock price")
+        fig.update_layout(height=320, xaxis_title="Strike", yaxis_title="Implied volatility (%)", **CHART)
+        st.plotly_chart(fig, width="stretch")
 
-# ---------- tab 2: replication ----------
-with tab2:
-    st.markdown("Any option can be copied with **a number of shares plus a loan or deposit**. "
-                "The cost of that mix is the option's model value.")
-    mode = st.radio("Option", ["From the screener", "Enter manually"], horizontal=True)
+
+# =====================================================================
+# PAGE: Replication
+# =====================================================================
+def page_replication():
+    page_header("Replication", "Copy any option with shares plus a loan or deposit, and test the copy.")
+    res, P = current_results()
+    df = res[0] if res else pd.DataFrame()
+
     market, tkr_name = None, "the stock"
-    if mode == "From the screener" and not df.empty:
-        ranked = df.reindex(df["Gap %"].abs().sort_values(ascending=False).index).reset_index(drop=True)
-        labels = [opt_label(r) for _, r in ranked.iterrows()]
-        pick = st.selectbox("Option (largest gaps first)", labels)
-        row = ranked.iloc[labels.index(pick)]
-        S0, K, kind, T = float(row["Spot"]), float(row["Strike"]), row["Type"], int(row["Days"]) / 365
-        vol_src = st.radio("Volatility used", ["Realized volatility", "Market-implied volatility"], horizontal=True)
-        sigma = row["HV"] / 100 if vol_src.startswith("Realized") or pd.isna(row["IV"]) else row["IV"] / 100
-        market, tkr_name = float(row["Mid"]), row["Ticker"]
-    else:
-        m1, m2, m3, m4, m5 = st.columns(5)
-        S0 = m1.number_input("Stock price", 0.01, 100000.0, 100.0)
-        K = m2.number_input("Strike", 0.01, 100000.0, 100.0)
-        kind = m3.selectbox("Type", ["call", "put"])
-        T = m4.number_input("Days to expiry", 1, 1000, 90) / 365
-        sigma = m5.number_input("Volatility (%)", 1.0, 300.0, 25.0) / 100
+    with panel("Choose an option"):
+        options = ["From the screener", "Enter manually"] if not df.empty else ["Enter manually"]
+        mode = st.radio("Source", options, horizontal=True)
+        if mode == "From the screener":
+            ranked = df.reindex(df["Gap %"].abs().sort_values(ascending=False).index).reset_index(drop=True)
+            labels = [opt_label(r) for _, r in ranked.iterrows()]
+            pick = st.selectbox("Option (largest gaps first)", labels)
+            row = ranked.iloc[labels.index(pick)]
+            S0, K, kind, T = float(row["Spot"]), float(row["Strike"]), row["Type"], int(row["Days"]) / 365
+            vol_src = st.radio("Volatility used", ["Realized volatility", "Market-implied volatility"], horizontal=True)
+            sigma = row["HV"] / 100 if vol_src.startswith("Realized") or pd.isna(row["IV"]) else row["IV"] / 100
+            market, tkr_name = float(row["Mid"]), row["Ticker"]
+        else:
+            if df.empty:
+                st.caption("Run the Option screener first to pick from real options, or enter one here.")
+            m1, m2, m3, m4, m5 = st.columns(5)
+            S0 = m1.number_input("Stock price", 0.01, 100000.0, 100.0)
+            K = m2.number_input("Strike", 0.01, 100000.0, 100.0)
+            kind = m3.selectbox("Type", ["call", "put"])
+            T = m4.number_input("Days to expiry", 1, 1000, 90) / 365
+            sigma = m5.number_input("Volatility (%)", 1.0, 300.0, 25.0) / 100
 
     rep = pricing.replication(S0, K, T, P["r"], P["q"], sigma, kind)
     sh, bond = rep["shares"], rep["bond"]
-    a, b, c = st.columns(3)
-    with a:
-        card("blue", "1. Stock leg", f"{'Buy' if sh >= 0 else 'Short'} {abs(sh):.3f} shares",
-             f"{tkr_name}: {usd(abs(sh * S0))} {'paid' if sh >= 0 else 'received'}")
-    with b:
-        card("amber", "2. Cash leg", f"{'Borrow' if bond < 0 else 'Lend'} {usd(abs(bond))}", "at the risk-free rate")
-    with c:
-        card("teal", "3. Total = model value", usd(rep["price"]), f"Cost of copying the {kind}")
-    if market:
-        gap_pct = (rep["price"] - market) / market * 100
-        if gap_pct > P["thr"]:
-            card("green", "Market check", f"Market charges {usd(market)}: cheap",
-                 f"The copy costs {usd(rep['price'])}, {gap_pct:.0f}% more than the market charges for the option.")
-        elif gap_pct < -P["thr"]:
-            card("red", "Market check", f"Market charges {usd(market)}: expensive",
-                 f"The copy costs {usd(rep['price'])}, {abs(gap_pct):.0f}% less than the market charges for the option.")
-        else:
-            card("gray", "Market check", f"Market charges {usd(market)}: fair",
-                 f"Within {P['thr']}% of the model value of {usd(rep['price'])}.")
-        if abs(sh) >= 0.05:
-            eq = (rep["price"] - market) / sh
-            card("gray", "Gap / delta", f"{usd(abs(eq))} {'lower' if eq > 0 else 'higher'}",
-                 f"The market prices this option as if {tkr_name} were {usd(S0 - eq)} instead of {usd(S0)}.")
 
-    xs = np.linspace(0.6 * S0, 1.4 * S0, 120)
-    now = [pricing.bs_price(x, K, T, P["r"], P["q"], sigma, kind) for x in xs]
-    payoff = [pricing.intrinsic(x, K, kind) for x in xs]
-    line = sh * xs + bond
-    fig = go.Figure()
-    fig.add_trace(go.Scatter(x=xs, y=now, name="Option value today", line=dict(color=NAVY, width=3.5)))
-    fig.add_trace(go.Scatter(x=xs, y=line, name="Stock + cash copy", line=dict(color=TEAL, width=2.5, dash="dash")))
-    fig.add_trace(go.Scatter(x=xs, y=payoff, name="Value at expiry", line=dict(color=SLATE, dash="dot")))
-    fig.add_vline(x=S0, line_dash="dot", line_color=SLATE, annotation_text="today's price")
-    fig.update_layout(height=340, xaxis_title="Stock price", yaxis_title="Value ($)",
-                      yaxis_range=[min(0, min(line)), max(now) * 1.1], legend=dict(orientation="h", y=-0.22), **CHART)
-    st.plotly_chart(fig, width="stretch")
-    st.caption("The copy matches the option at today's price. As the stock moves the two drift apart, "
-               "so the copy has to be adjusted (rebalanced).")
+    with panel("The copy"):
+        st.markdown("Any option can be copied with **a number of shares plus a loan or deposit**. "
+                    "The cost of that mix is the option's model value.")
+        a, b, c = st.columns(3)
+        with a:
+            card("blue", "1. Stock leg", f"{'Buy' if sh >= 0 else 'Short'} {abs(sh):.3f} shares",
+                 f"{tkr_name}: {usd(abs(sh * S0))} {'paid' if sh >= 0 else 'received'}")
+        with b:
+            card("amber", "2. Cash leg", f"{'Borrow' if bond < 0 else 'Lend'} {usd(abs(bond))}", "at the risk-free rate")
+        with c:
+            card("teal", "3. Total = model value", usd(rep["price"]), f"Cost of copying the {kind}")
+        if market:
+            gap_pct = (rep["price"] - market) / market * 100
+            m1, m2 = st.columns(2)
+            with m1:
+                if gap_pct > P["thr"]:
+                    card("green", "Market check", f"Market charges {usd(market)}: cheap",
+                         f"The copy costs {usd(rep['price'])}, {gap_pct:.0f}% more than the market charges.")
+                elif gap_pct < -P["thr"]:
+                    card("red", "Market check", f"Market charges {usd(market)}: expensive",
+                         f"The copy costs {usd(rep['price'])}, {abs(gap_pct):.0f}% less than the market charges.")
+                else:
+                    card("gray", "Market check", f"Market charges {usd(market)}: fair",
+                         f"Within {P['thr']}% of the model value of {usd(rep['price'])}.")
+            with m2:
+                if abs(sh) >= 0.05:
+                    eq = (rep["price"] - market) / sh
+                    card("gray", "Gap / delta", f"{usd(abs(eq))} {'lower' if eq > 0 else 'higher'}",
+                         f"The market prices this option as if {tkr_name} were {usd(S0 - eq)} instead of {usd(S0)}.")
 
-    st.markdown("##### Rebalancing simulation")
-    sc1, sc2 = st.columns(2)
-    n_reb = sc1.slider("Adjustments over the option's life", 1, 100, 10)
-    seed = sc2.number_input("Random price path", 0, 10000, 1)
-    n_steps = max(int(round(T * 252)), 10)
-    sim = pricing.simulate_hedge(S0, K, T, P["r"], P["q"], sigma, kind, n_steps, n_reb, int(seed))
-    fig2 = go.Figure()
-    fig2.add_trace(go.Scatter(x=sim["t"] * 365, y=sim["option"], name="Option value", line=dict(color=NAVY, width=3.5)))
-    fig2.add_trace(go.Scatter(x=sim["t"] * 365, y=sim["portfolio"], name="Replicating portfolio",
-                              line=dict(color=TEAL, width=2.5, dash="dash")))
-    fig2.update_layout(height=290, xaxis_title="Days from now", yaxis_title="Value ($)",
-                       legend=dict(orientation="h", y=-0.25), **CHART)
-    st.plotly_chart(fig2, width="stretch")
-    err = sim["portfolio"][-1] - sim["option"][-1]
-    pct = err / max(rep["price"], 1e-9) * 100
-    card("green" if abs(pct) < 15 else "amber", "Tracking error at expiry",
-         f"{'+' if err >= 0 else '-'}{usd(abs(err))} ({pct:+.0f}% of option value)",
-         "More frequent adjustments shrink the error. Ignores trading costs and assumes constant volatility.")
+        xs = np.linspace(0.6 * S0, 1.4 * S0, 120)
+        now = [pricing.bs_price(x, K, T, P["r"], P["q"], sigma, kind) for x in xs]
+        payoff = [pricing.intrinsic(x, K, kind) for x in xs]
+        line = sh * xs + bond
+        fig = go.Figure()
+        fig.add_trace(go.Scatter(x=xs, y=now, name="Option value today", line=dict(color=NAVY, width=3.5)))
+        fig.add_trace(go.Scatter(x=xs, y=line, name="Stock + cash copy", line=dict(color=TEAL, width=2.5, dash="dash")))
+        fig.add_trace(go.Scatter(x=xs, y=payoff, name="Value at expiry", line=dict(color=SLATE, dash="dot")))
+        fig.add_vline(x=S0, line_dash="dot", line_color=SLATE, annotation_text="today's price")
+        fig.update_layout(height=340, xaxis_title="Stock price", yaxis_title="Value ($)",
+                          yaxis_range=[min(0, min(line)), max(now) * 1.1], legend=dict(orientation="h", y=-0.22), **CHART)
+        st.plotly_chart(fig, width="stretch")
+        st.caption("The copy matches the option at today's price. As the stock moves the two drift apart, "
+                   "so the copy has to be adjusted (rebalanced).")
 
-# ---------- tab 3: portfolio hedge ----------
-with tab3:
-    st.markdown("Index futures can remove the **market** part of a stock portfolio's risk. "
-                "Enter your holdings to see how many contracts that takes and what remains.")
-    demo_mode = P["demo"]
-    left, right = st.columns([1.15, 1])
-    with left:
-        st.markdown("##### Holdings")
-        hold = st.data_editor(
-            pd.DataFrame({"Ticker": ["AAPL", "MSFT", "LNG"], "Value ($)": [40000.0, 30000.0, 30000.0]}),
-            num_rows="dynamic", hide_index=True, width="stretch", key="holdings",
-            column_config={"Value ($)": st.column_config.NumberColumn(min_value=0.0, format="%.0f")})
-    with right:
-        st.markdown("##### Hedge")
-        ckey = st.selectbox("Futures contract", list(hedge.CONTRACTS),
-                            format_func=lambda k: f"{k} · {hedge.CONTRACTS[k]['name']} (multiplier {hedge.CONTRACTS[k]['mult']:g})")
-        hedge_pct = st.slider("Share of market risk to hedge", 0, 100, 100, 5, format="%d%%") / 100
-        period = st.selectbox("History used", ["1y", "2y", "5y"], index=1)
+    with panel("Rebalancing simulation"):
+        sc1, sc2 = st.columns(2)
+        n_reb = sc1.slider("Adjustments over the option's life", 1, 100, 10)
+        seed = sc2.number_input("Random price path", 0, 10000, 1)
+        n_steps = max(int(round(T * 252)), 10)
+        sim = pricing.simulate_hedge(S0, K, T, P["r"], P["q"], sigma, kind, n_steps, n_reb, int(seed))
+        fig2 = go.Figure()
+        fig2.add_trace(go.Scatter(x=sim["t"] * 365, y=sim["option"], name="Option value", line=dict(color=NAVY, width=3.5)))
+        fig2.add_trace(go.Scatter(x=sim["t"] * 365, y=sim["portfolio"], name="Replicating portfolio",
+                                  line=dict(color=TEAL, width=2.5, dash="dash")))
+        fig2.update_layout(height=290, xaxis_title="Days from now", yaxis_title="Value ($)",
+                           legend=dict(orientation="h", y=-0.25), **CHART)
+        st.plotly_chart(fig2, width="stretch")
+        err = sim["portfolio"][-1] - sim["option"][-1]
+        pct = err / max(rep["price"], 1e-9) * 100
+        card("green" if abs(pct) < 15 else "amber", "Tracking error at expiry",
+             f"{'+' if err >= 0 else '-'}{usd(abs(err))} ({pct:+.0f}% of option value)",
+             "More frequent adjustments shrink the error. Ignores trading costs and assumes constant volatility.")
+
+
+# =====================================================================
+# PAGE: Portfolio hedge
+# =====================================================================
+def page_portfolio():
+    h1, h2 = st.columns([5, 1])
+    with h1:
+        page_header("Portfolio hedge", "Remove the market risk of a stock portfolio with index futures.")
+    with h2:
+        demo_mode = demo_toggle()
+
+    with panel("Holdings and hedge"):
+        left, right = st.columns([1.15, 1])
+        with left:
+            hold = st.data_editor(
+                pd.DataFrame({"Ticker": ["AAPL", "MSFT", "LNG"], "Value ($)": [40000.0, 30000.0, 30000.0]}),
+                num_rows="dynamic", hide_index=True, width="stretch", key="holdings",
+                column_config={"Value ($)": st.column_config.NumberColumn(min_value=0.0, format="%.0f")})
+        with right:
+            ckey = st.selectbox("Futures contract", list(hedge.CONTRACTS),
+                                format_func=lambda k: f"{k} · {hedge.CONTRACTS[k]['name']} (multiplier {hedge.CONTRACTS[k]['mult']:g})")
+            hedge_pct = st.slider("Share of market risk to hedge", 0, 100, 100, 5, format="%d%%") / 100
+            period = st.selectbox("History used", ["1y", "2y", "5y"], index=1)
 
     hold = hold.dropna()
     hold["Ticker"] = hold["Ticker"].astype(str).str.strip().str.upper()
@@ -413,33 +539,34 @@ with tab3:
 
     if hold.empty:
         st.info("Add at least one holding with a positive value.")
-    else:
-        try:
-            with st.spinner("Loading prices..."):
-                px = get_prices(tuple(hold["Ticker"]), period, demo_mode)
-                etf = get_series(spec["etf"], period, demo_mode)
-                try:
-                    fut = get_series(spec["fut"], period, demo_mode)
-                except Exception:
-                    fut = None
-            missing = [t for t in hold["Ticker"] if t not in px.columns]
-            if missing:
-                st.warning(f"No price data for: {', '.join(missing)}. They were left out.")
-            values = hold.set_index("Ticker")["Value ($)"].reindex(px.columns).dropna()
-            px = px[values.index]
-            V = float(values.sum())
-            rp = hedge.portfolio_returns(px, values)
-            res = hedge.analyze(rp, etf.pct_change().dropna(),
-                                fut.pct_change().dropna() if fut is not None else None,
-                                V, float(fut.iloc[-1]) if fut is not None else float(etf.iloc[-1]) * 10,
-                                spec["mult"], hedge_pct)
-        except Exception as ex:
-            st.error(f"Could not run the hedge analysis: {ex}")
-            st.stop()
+        return
+    try:
+        with st.spinner("Loading prices..."):
+            px = get_prices(tuple(hold["Ticker"]), period, demo_mode)
+            etf = get_series(spec["etf"], period, demo_mode)
+            try:
+                fut = get_series(spec["fut"], period, demo_mode)
+            except Exception:
+                fut = None
+        missing = [t for t in hold["Ticker"] if t not in px.columns]
+        if missing:
+            st.warning(f"No price data for: {', '.join(missing)}. They were left out.")
+        values = hold.set_index("Ticker")["Value ($)"].reindex(px.columns).dropna()
+        px = px[values.index]
+        V = float(values.sum())
+        rp = hedge.portfolio_returns(px, values)
+        res = hedge.analyze(rp, etf.pct_change().dropna(),
+                            fut.pct_change().dropna() if fut is not None else None,
+                            V, float(fut.iloc[-1]) if fut is not None else float(etf.iloc[-1]) * 10,
+                            spec["mult"], hedge_pct)
+    except Exception as ex:
+        st.error(f"Could not run the hedge analysis: {ex}")
+        return
 
-        if fut is None:
-            st.warning("Futures prices were unavailable, so the index ETF stands in for the futures in the simulation.")
+    if fut is None:
+        st.warning("Futures prices were unavailable, so the index ETF stands in for the futures in the simulation.")
 
+    with panel("Hedge summary"):
         k1, k2, k3, k4 = st.columns(4)
         with k1:
             card("blue", "Portfolio value", usd0(V), f"{len(values)} holdings")
@@ -457,9 +584,9 @@ with tab3:
                  f"One {ckey} covers {usd0(res['notional'])} of index exposure",
                  "Try a micro contract (MES, MNQ, M2K, MYM), or increase the portfolio value.")
 
-        c1, c2 = st.columns([1, 1.6])
-        with c1:
-            st.markdown("##### Where the risk comes from")
+    c1, c2 = st.columns([1, 1.6])
+    with c1:
+        with panel("Where the risk comes from"):
             fig = go.Figure()
             fig.add_trace(go.Bar(y=[""], x=[res["r2"] * 100], orientation="h", name="Market (hedgeable)",
                                  marker_color=NAVY, text=[f"{res['r2'] * 100:.0f}%"], textposition="inside"))
@@ -470,8 +597,8 @@ with tab3:
             st.plotly_chart(fig, width="stretch")
             st.caption(f"Share of portfolio variance. Futures remove the market share. The stock-specific share "
                        f"(about {res['resid_vol'] * 100:.1f}% annual volatility) stays.")
-        with c2:
-            st.markdown("##### Cumulative return")
+    with c2:
+        with panel("Cumulative return"):
             unh, hed = res["cum"]
             fig = go.Figure()
             fig.add_trace(go.Scatter(x=unh.index, y=unh * 100, name="Unhedged", line=dict(color=NAVY, width=2.5)))
@@ -479,9 +606,9 @@ with tab3:
             fig.update_layout(height=250, yaxis_title="Return (%)", legend=dict(orientation="h", y=-0.2), **CHART)
             st.plotly_chart(fig, width="stretch")
 
-        s1, s2 = st.columns(2)
-        with s1:
-            st.markdown("##### Risk statistics")
+    s1, s2 = st.columns(2)
+    with s1:
+        with panel("Risk statistics"):
             tbl = pd.DataFrame({
                 "Unhedged": [f"{res['vol'][0] * 100:.1f}%", f"{res['mdd'][0] * 100:.1f}%",
                              f"{res['worst'][0] * 100:.1f}%", f"{res['total'][0] * 100:+.1f}%"],
@@ -489,16 +616,15 @@ with tab3:
                            f"{res['worst'][1] * 100:.1f}%", f"{res['total'][1] * 100:+.1f}%"],
             }, index=["Annualized volatility", "Max drawdown", "Worst day", "Total return (period)"])
             st.dataframe(tbl, width="stretch")
-        with s2:
-            st.markdown("##### Stress test: market moves")
+    with s2:
+        with panel("Stress test: market moves"):
             stt = hedge.stress(res["beta"], V, res["n_used"], res["notional"])
-            stt_fmt = stt.copy()
-            stt_fmt["Market move"] = stt_fmt["Market move"].map("{:+.0%}".format)
+            stt["Market move"] = stt["Market move"].map("{:+.0%}".format)
             for c in ("Portfolio P&L", "Futures P&L", "Net P&L"):
-                stt_fmt[c] = stt_fmt[c].map("{:+,.0f}".format)
-            st.dataframe(stt_fmt, width="stretch", hide_index=True)
+                stt[c] = stt[c].map("{:+,.0f}".format)
+            st.dataframe(stt, width="stretch", hide_index=True)
 
-        st.markdown("##### What futures do not remove")
+    with panel("What futures do not remove"):
         basis = f"{res['basis_te'] * 100:.1f}%" if not np.isnan(res["basis_te"]) else "n/a"
         st.markdown(
             f"- **Stock-specific risk**: about {res['resid_vol'] * 100:.1f}% annualized volatility remains.\n"
@@ -506,7 +632,8 @@ with tab3:
             "(carry, dividends, timing differences between futures and stock closes).\n"
             "- **Beta changes**: beta is estimated from history and can shift, so hedges need periodic review.\n"
             "- **Rolling and margin**: contracts expire quarterly and are marked to market daily, which needs cash.\n"
-            "- **Sector mismatch**: a tech-heavy portfolio hedged with S&P futures leaves sector risk. Consider Nasdaq-100 futures.")
+            "- **Sector mismatch**: a tech-heavy portfolio hedged with S&P futures leaves sector risk. "
+            "Consider Nasdaq-100 futures.")
         with st.expander("How this connects to portable alpha"):
             st.markdown(
                 "Portable alpha separates **beta** (market exposure) from **alpha** (skill-based return). "
@@ -514,32 +641,17 @@ with tab3:
                 "does the reverse: it adds market exposure cheaply, because only margin is tied up. "
                 "A portable alpha strategy runs an alpha source (for example a market-neutral option strategy) "
                 "and uses futures to put the desired beta back on top.")
-        st.caption("Beta and risk figures are estimated from historical data in-sample. Educational use only, not investment advice.")
+        st.caption("Beta and risk figures are estimated in-sample from historical data. "
+                   "Educational use only, not investment advice.")
 
-# ---------- tab 4: about ----------
-with tab4:
-    st.markdown("""
-### What this tool does
-Most option screeners rank contracts by implied vs. historical volatility, and data terminals such as
-FactSet supply prices and Greeks. Option Lab sits on top of that kind of data and explains it.
 
-| | Typical screener or data terminal | Option Lab |
-|---|---|---|
-| Is the option cheap or expensive? | Numbers and ranks to interpret | Plain-language verdict per option and per stock |
-| What is the option made of? | Usually not shown | Stock + cash recipe for any option |
-| Does the copy work? | Not shown | Rebalancing simulation |
-| How do I cut market risk in a portfolio? | Separate tools | Beta, contract count and stress test in one view |
-
-### Method
-1. Measure each stock's realized volatility from price history.
-2. Pull the option chain and drop thinly traded contracts.
-3. Value each option with Black-Scholes-Merton and compare with the market price.
-4. Replicate each option with shares and cash.
-5. For a portfolio: estimate beta against an index ETF, size the futures position as beta x value / contract notional, and compare hedged and unhedged risk.
-
-### Limits
-- Black-Scholes assumes constant volatility, no trading costs and European exercise. US stock options can be exercised early.
-- A pricing gap usually reflects an expected event (earnings, news), not free money.
-- Betas and correlations come from history and are not guaranteed to hold.
-- Free Yahoo data is delayed and can be incomplete. Educational use only, not investment advice.
-""")
+# =====================================================================
+# Navigation (top bar). Sidebar content exists only on the screener page.
+# =====================================================================
+PAGES = {
+    "home": st.Page(page_home, title="Home", icon=":material/home:", url_path="home", default=True),
+    "screener": st.Page(page_screener, title="Option screener", icon=":material/search:", url_path="screener"),
+    "replication": st.Page(page_replication, title="Replication", icon=":material/layers:", url_path="replication"),
+    "portfolio": st.Page(page_portfolio, title="Portfolio hedge", icon=":material/shield:", url_path="portfolio"),
+}
+st.navigation(list(PAGES.values()), position="top").run()
