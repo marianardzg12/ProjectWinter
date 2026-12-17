@@ -78,3 +78,51 @@ def live_earnings_date(tkr):
     except Exception:
         pass
     return None
+
+
+# ---------- portfolio / futures data ----------
+_DEMO_LEVEL = {"ES=F": 6000.0, "NQ=F": 21000.0, "RTY=F": 2300.0, "YM=F": 43000.0}
+_DEMO_ETF_BETA = {"SPY": 1.0, "QQQ": 1.2, "IWM": 1.1, "DIA": 0.9}
+
+
+def _demo_market(n=504):
+    idx = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=n)
+    m = np.random.default_rng(12345).normal(0.0004, 0.16 / np.sqrt(252), n)
+    return idx, m
+
+
+def demo_prices(tickers, n=504):
+    idx, m = _demo_market(n)
+    out = {}
+    for t in tickers:
+        rng = _rng(t, 7)
+        beta = 0.7 + (zlib.crc32(t.encode()) % 80) / 100
+        ret = beta * m + rng.normal(0, 0.012, n)
+        out[t] = 100 * np.cumprod(1 + ret)
+    return pd.DataFrame(out, index=idx)
+
+
+def demo_series(sym, n=504):
+    """Demo ETF or futures price series driven by the same market factor."""
+    idx, m = _demo_market(n)
+    k = _DEMO_ETF_BETA.get(sym, 1.0)
+    noise = _rng(sym, 3).normal(0, 0.0012 if sym.endswith("=F") else 0.0, n)
+    level = _DEMO_LEVEL.get(sym, 100.0)
+    return pd.Series(level * np.cumprod(1 + k * m + noise), index=idx)
+
+
+def live_prices(tickers, period="2y"):
+    import yfinance as yf
+    raw = yf.download(list(tickers), period=period, auto_adjust=True, progress=False)["Close"]
+    if isinstance(raw, pd.Series):
+        raw = raw.to_frame(list(tickers)[0])
+    return raw.dropna(axis=1, how="all")
+
+
+def live_series(sym, period="2y"):
+    import yfinance as yf
+    h = yf.Ticker(sym).history(period=period)["Close"].dropna()
+    if h.empty:
+        raise ValueError(f"No data for {sym}")
+    h.index = h.index.tz_localize(None) if h.index.tz is not None else h.index
+    return h
