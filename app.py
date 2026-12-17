@@ -167,13 +167,15 @@ tickers = list(dict.fromkeys(picked + [t.strip().upper() for t in extra.split(",
 params = dict(tickers=tickers, demo=demo, kinds=kinds, days=days, max_exp=max_exp, money=money,
               min_oi=min_oi, max_spread=max_spread, vol_window=vol_window, r=r, q=q, thr=thr)
 
-if submitted or "results" not in st.session_state:
+APP_VERSION = "3"  # bump when result columns change, so open sessions re-run instead of using stale results
+if submitted or "results" not in st.session_state or st.session_state.get("version") != APP_VERSION:
     if not tickers or not kinds:
         st.warning("Pick at least one stock and one option type.")
         st.stop()
     with st.spinner("Pricing options..."):
         st.session_state["results"] = run_screen(params)
         st.session_state["params"] = params
+        st.session_state["version"] = APP_VERSION
 
 df, hvs, spots, errors = st.session_state["results"]
 P = st.session_state["params"]
